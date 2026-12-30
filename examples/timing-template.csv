@@ -1,0 +1,8 @@
+gpu,kernel,variant,size,latency_us,pred_linear_us,pred_curve_us
+Demo GPU,Matmul,Default,128,21.6,22.0,21.5
+Demo GPU,Matmul,Default,128,21.2,22.0,21.5
+Demo GPU,Matmul,Default,256,38.2,41.0,39.0
+Demo GPU,Matmul,Default,384,62.4,60.0,63.1
+Demo GPU,Matmul,Tiled,128,19.8,20.0,19.2
+Demo GPU,Matmul,Tiled,256,30.4,32.0,30.0
+Demo GPU,Matmul,Tiled,384,48.1,44.0,47.7
