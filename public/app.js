@@ -1,6 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
+ simulate:'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9 M6 6a2 2 0 1 1 4 0a2 2 0 1 1-4 0M14 12a2 2 0 1 1 4 0a2 2 0 1 1-4 0M8 18a2 2 0 1 1 4 0a2 2 0 1 1-4 0',
+ link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1 M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
+ play:'M6 4l13 8-13 8Z',pause:'M8 5v14m8-14v14',
+ restart:'M3 11a9 9 0 1 1 2.4 7.2M3 5v6h6',
+ next:'M4 12h16m-6-6 6 6-6 6',
  overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  runs:'M3 5h18v14H3z M3 10h18 M3 14.5h18 M10 10v9',
  model:'M3 4v16h18 M6 15l4-5 4 3 7-9 M6 7h.01 M12 16h.01 M18 12h.01',
@@ -38,11 +43,11 @@ const ratio=x=>x==null?'—':display(x)+'×';
 const time=x=>x==null?'—':display(x)+' µs';
 const palette=['#5944e5','#088a83','#e07531','#3476dc','#c34484','#76684a','#88a21f','#057196','#9c52b0','#394552'];
 const demos=[A100Study,...KS.examples()], storageKey='kernelscope-local-workspace-1';
-let custom=[],saveOK=true,active='gemm',tab='overview',device,kernel,baseline,at,series,curve='latency',page=0,term='',sort='size',model,variant,probe,hidden=new Set(),toastTime;
+let custom=[],saveOK=true,active='a100',tab='overview',device,kernel,baseline,at,series,curve='latency',page=0,term='',sort='size',model,variant,probe,hidden=new Set(),toastTime;
 try{
   let s=JSON.parse(localStorage.getItem(storageKey)||'{}');
   if(Array.isArray(s.custom))custom=s.custom.filter(p=>p?.rows?.length>0&&typeof p.name==='string');
-  if(custom.some(x=>x.id===s.active)||['attention','a100'].includes(s.active))active=s.active;
+  if(custom.some(x=>x.id===s.active)||['gemm','attention','a100'].includes(s.active))active=s.active;
 }catch{saveOK=false;}
 function persist(){
   try{localStorage.setItem(storageKey,JSON.stringify({custom,active}));saveOK=true;}
@@ -50,7 +55,7 @@ function persist(){
 }
 function toast(message){clearTimeout(toastTime);$('toast').textContent=message;$('toast').hidden=false;toastTime=setTimeout(()=>$('toast').hidden=true,4800);}
 function project(){return [...demos,...custom].find(p=>p.id===active)||demos[1];}
-function reset(){cmpSize=undefined;cmpMetric='mae';cmpView='errors';device=kernel=baseline=at=model=variant=probe=undefined;term='';sort='size';page=0;hidden.clear();curve='latency';}
+function reset(){simState={...Scenario.defaults};cmpSize=undefined;cmpMetric='mae';cmpView='errors';device=kernel=baseline=at=model=variant=probe=undefined;term='';sort='size';page=0;hidden.clear();curve='latency';}
 function context(){
   const p=project(),devices=KS.uniq(p.rows.map(r=>r.d));
   if(!devices.includes(device))device=devices[0];
@@ -67,11 +72,11 @@ function context(){
 function color(v){return series.colors.get(v);}
 const dot=(v,extra='')=>'<span class="dot '+extra+'" style="--dot:'+color(v)+'"></span>';
 const tag=(v)=>'<span class="variant" title="'+esc(v)+'">'+dot(v)+'<span>'+esc(v)+'</span></span>';
-const tabs={overview:['Overview','overview'],runs:['Runs','runs'],models:['Model lab','model']};
+const tabs={simulator:['Simulator','simulate'],overview:['Overview','overview'],runs:['Runs','runs'],models:['Model lab','model']};
 function nav(){
   const projectList=items=>items.map(p=>'<button class="nav project '+(active===p.id?'current':'')+'" data-proj="'+esc(p.id)+'" title="'+esc(p.name)+'">'+ico(p.measured?'chip':p.demo?'flask':'folder',17)+'<span>'+esc(p.name)+'</span></button>').join('');
   $('sidebar').innerHTML='<div class="brand"><img src="logo.svg" alt="">KernelScope<button class="icononly narrow" id="closemenu" aria-label="Close menu">'+ico('close')+'</button></div>'+
-    '<nav><div class="navlabel">Workspace</div>'+Object.entries(tabs).map(([k,[t,i]])=>'<button class="nav '+(k===tab?'chosen':'')+'" data-tab="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+ico(i)+t+'</button>').join('')+
+    '<nav><div class="navlabel">Workspace</div>'+Object.entries(tabs).filter(([id])=>id!=='simulator'||active==='a100').map(([k,[t,i]])=>'<button class="nav '+(k===tab?'chosen':'')+'" data-tab="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+ico(i)+t+'</button>').join('')+
     '<div class="divider"></div><div class="navlabel">My projects'+(custom.length?'<button id="new" class="icononly" title="New project" aria-label="New project">'+ico('plus',16)+'</button>':'')+'</div>'+projectList(custom)+
     (!custom.length?'<button class="nav add" id="navnew">'+ico('plus',16)+'New project</button>':'')+
     '<div class="navlabel samples">Measured study</div>'+projectList([A100Study])+'<div class="navlabel samples">Synthetic demos</div>'+projectList(demos.slice(1))+'</nav>'+
@@ -86,24 +91,36 @@ function nav(){
 function closeNav(){document.body.classList.remove('open');$('veil').hidden=true;}
 on('veil',closeNav);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeNav()});
-function go(id){closeNav();tab=id;
-  const nextHash=active==='a100'?'#a100'+(tab==='models'?'':'/'+tab):'';
+function go(id){closeNav();
+  if(tab==='simulator'&&active==='a100'&&id!=='simulator'){
+    variant=simState.cap+' blocks / SM';
+    at=cmpSize=Scenario.grids.includes(simState.grid)?simState.grid:Scenario.nearest(simState.grid);
+  }
+  if(id==='simulator' && tab==='models' && active==='a100' && Scenario.isGrid(cmpSize)){
+    simState.grid=cmpSize;simState.cap=parseInt(variant,10);
+  }
+  tab=id;
+  const nextHash=active==='a100'?(tab==='simulator'?Scenario.hash(simState):'#a100/'+tab):'';
   if(location.hash!==nextHash)history.replaceState(null,'',location.pathname+location.search+nextHash);
   page=0;term='';render();window.scrollTo(0,0);}
 function switchProject(id){
-  active=id;persist();reset();go(id==='a100'?'models':'overview');
+  active=id;persist();reset();go(id==='a100'?'simulator':'overview');
 }
 function restoreView(){
-  const link=location.hash.match(/^#a100(?:\/(overview|models|runs))?$/);
+  const link=location.hash.match(/^#a100(?:\/(overview|models|runs|simulator))?(?:\?.*)?$/);
   if(link||active==='a100'){
     if($('modal').open)closeModal();
-    reset();active='a100';tab=link?.[1]||'models';
+    reset();active='a100';tab=link?.[1]||'simulator';
+    simState=Scenario.parse(location.hash);
+    variant=simState.cap+' blocks / SM';
+    if(Scenario.grids.includes(simState.grid))cmpSize=simState.grid;
   }
   render();
 }
 window.addEventListener('hashchange',restoreView);
 function render(){
-  context();nav();
+  stopSimulation();context();nav();
+  if(tab==='simulator'){visitSimulator();return;}
   const {p,devices,kernels,source,flat,vs}=series;
   if(p.measured&&tab==='models'){visitStudy();return;}
   const filter=(id,icon,t,opts,v)=>'<label class="control">'+ico(icon,16)+'<span>'+t+'</span>'+select(id,opts,v,t)+'</label>';
@@ -135,6 +152,7 @@ function overview(){
     b.setAttribute('aria-pressed',String(!hidden.has(v)));chart();
   };
   compare();tableView(true);chart();
+  if(series.p.demo)mountInsights(series.p.id,$('view'));
 }
 function compare(){
   const {flat,xs}=series,rows=flat.filter(r=>r.x===at).sort((a,b)=>a.t-b.t),best=rows[0],ref=rows.find(r=>r.v===baseline),max=Math.max(...rows.map(r=>r.t));
@@ -261,26 +279,40 @@ function modal(title,body,actions='',wide=false){
 }
 function closeModal(){$('modal').close();}
 const template='gpu,kernel,variant,size,latency_us,predicted_us\nGPU A,GEMM,Baseline,128,21.6,21.9\nGPU A,GEMM,Baseline,128,21.2,21.9\nGPU A,GEMM,Tiled,128,19.8,19.7\nGPU A,GEMM,Baseline,256,38.2,39.0\nGPU A,GEMM,Tiled,256,30.4,30.2\nGPU A,GEMM,Baseline,384,62.4,63.1\nGPU A,GEMM,Tiled,384,48.1,47.7\n';
-function download(filename,text){
-  const href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
+function download(filename,text,type='text/csv;charset=utf-8'){
+  const href=URL.createObjectURL(text instanceof Blob?text:new Blob([text],{type}));
   const a=document.createElement('a');a.href=href;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),2000);
 }
 function guide(){
   modal('Data guide','<h3>Start with one row per timing</h3><p>Measure a kernel outside KernelScope. Import a CSV or paste a spreadsheet with column names. You can map your own headers and choose ns, µs, ms or seconds.</p><pre>'+esc(template.trim())+'</pre>'+
-    '<details class="recipe"><summary>Log timings from Python</summary><p>Call this helper after each timed launch. Pass the measured latency in microseconds. The file is ready to import.</p><pre>import csv\nfrom pathlib import Path\n\ndef log_run(gpu, kernel, variant, size, latency_us, predicted_us=None):\n    path = Path("runs.csv")\n    with path.open("a", newline="", encoding="utf-8") as f:\n        writer = csv.writer(f)\n        if f.tell() == 0:\n            writer.writerow(["gpu", "kernel", "variant", "size",\n                             "latency_us", "predicted_us"])\n        writer.writerow([gpu, kernel, variant, size,\n                         latency_us, predicted_us])</pre></details><h3>Choose what changes</h3><p>Only latency is required. Use a numeric size for the horizontal axis and a variant for each implementation. Keep other dimensions fixed or add them to the variant. Unmapped fields are left out.</p>'+
+    '<details class="recipe"><summary>Log timings from Python</summary><p>Call this helper after each timed launch. Pass the measured latency in microseconds. The file is ready to import.</p><pre>import csv\nfrom pathlib import Path\n\ndef log_run(gpu, kernel, variant, size, latency_us, predicted_us=None):\n    path = Path("runs.csv")\n    with path.open("a", newline="", encoding="utf-8") as f:\n        writer = csv.writer(f)\n        if f.tell() == 0:\n            writer.writerow(["gpu", "kernel", "variant", "size",\n                             "latency_us", "predicted_us"])\n        writer.writerow([gpu, kernel, variant, size,\n                         latency_us, predicted_us])</pre>'+btn('copy-python','Copy Python helper','code')+'</details><h3>Choose what changes</h3><p>Only latency is required. Use a numeric size for the horizontal axis and a variant for each implementation. Keep other dimensions fixed or add them to the variant. Unmapped fields are left out.</p>'+
     '<p>Samples with the same GPU, kernel, variant and size form one run. If size is missing it defaults to 1. For trial history, include the trial or date in the variant. Use one optional prediction per run.</p>'+
-    '<h3>Compare several models</h3><p>Add a column per model with a name and unit, such as <code>pred_linear_us</code> and <code>pred_rank_us</code>. The import preview detects these columns automatically. Model lab scores only the sizes where every selected model has a forecast.</p><p>For a worked example, choose A100 model replay in the sidebar. Select grid 424 and switch between signed errors and predictions. The replay uses real measurements. GEMM and attention use illustrative data.</p>'+
+    '<h3>Compare several models</h3><p>Add a column per model with a name and unit, such as <code>pred_linear_us</code> and <code>pred_rank_us</code>. The import preview detects these columns automatically. Model lab scores only the sizes where every selected model has a forecast.</p><p>For a worked example, choose A100 model replay in the sidebar. Select grid 424, then open Model scores to compare signed errors and predictions. The replay uses real measurements. GEMM and attention use illustrative data.</p>'+
     '<h3>Read the results</h3><p>Speedup is the baseline median divided by the variant median for a matching GPU, kernel and size. A dash indicates a missing comparison. CV measures variability as the sample standard deviation divided by the mean.</p>'+
     '<p>Click a size on the chart to select it. In Runs, select a variant to see its individual samples. Use Model lab to evaluate predictions or estimate latency between measured sizes.</p>'+
     '<h3>Keep or share a project</h3><p>Projects stay in this browser and can be lost if site data is cleared. Export project samples and send the CSV to a teammate to reopen the same data. Review the CSV before sharing. Spreadsheet formula prefixes in labels are escaped for safety.</p>',
     btn('tmpl','CSV template','file')+btn('trydata','Import data','plus','primary'),true);
+  on('copy-python',async()=>{
+    const pre=document.querySelector('.recipe pre');
+    try{
+      await navigator.clipboard.writeText(pre.textContent);
+      if($('copy-python'))$('copy-python').textContent='Copied';
+    }catch{
+      const range=document.createRange();
+      range.selectNodeContents(pre);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      $('copy-python').textContent='Selected · use Copy';
+    }
+  });
   on('tmpl',()=>download('kernelscope-template.csv',template));on('trydata',()=>importDialog(false));
 }
 function exportDialog(){
   const p=project(),slug=p.name.replace(/[^a-zA-Z0-9]+/g,'-').slice(0,70)||'project';
   modal('Export data','<h3>'+esc(p.name)+'</h3><p>Project samples include all '+num(p.rows.length)+' mapped rows across GPUs and kernels. A teammate can import this CSV into a new project.</p>'+btn('exportall','Project samples (.csv)','file')+
     '<h3>Current comparison</h3><p>Export '+num(series.flat.length)+' runs for '+esc(device)+' · '+esc(kernel)+' with speedups relative to '+esc(baseline)+'. This summary uses all sizes and variants in the selection.</p>'+btn('exportsummary','Run summary (.csv)','runs')+
-    '<p class="muted">'+(p.demo?'This project contains synthetic example data.':'Review device and run labels before sharing.')+'</p>');
+    figureOption()+'<p class="muted">'+(p.demo?'This project contains synthetic example data.':'Review device and run labels before sharing.')+'</p>');
+  on('save-figure',saveFigure);
   on('exportall',()=>{download(slug+'-samples.csv',KS.csv(p.rows));closeModal()});
   on('exportsummary',()=>{download(slug+'-summary.csv',KS.csv(series.flat,true));closeModal()});
 }
@@ -368,4 +400,5 @@ function mapDialog(table,state,append){
     toast(num(incoming.length)+' samples imported'+(saveOK?'':' for this session only'));
   });
 }
+document.querySelector('.skip').onclick=event=>{event.preventDefault();$('main').focus();};
 restoreView();

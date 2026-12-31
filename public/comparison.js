@@ -14,10 +14,10 @@ function visitStudy(){
   const vs=series.vs.map((v,i)=>[String(i),v]);
   $('main').innerHTML='<section class="studytitle"><div class="heading"><div class="title"><h1>A100 latency predictions</h1>'+realBadge()+'</div>'+
     '<p>Fixed-stride read kernel <i>·</i> 192 iterations <i>·</i> 5 held-out grid sizes <i>·</i> 32 rounds per size</p></div>'+
-    btn('walk','How to use','guide')+'</section>'+
+    '<div class="row">'+btn('walk','How to use','guide')+btn('open-sim','Simulator','simulate','primary')+'</div>'+'</section>'+
     '<div class="study-controls"><div><span class="caplabel">Residency limit</span>'+toggles('Residency limit',vs,cap2?'0':'1','cap')+'</div>'+
     '<span class="slots">'+ico('layers',16)+'108 SMs · '+(cap2?216:324)+' block slots</span></div><div id="view"></div>';
-  on('walk',studyGuide);
+  on('walk',studyGuide);on('open-sim',()=>go('simulator'));
   document.querySelectorAll('[data-cap]').forEach(el=>el.onclick=()=>{
     variant=series.vs[+el.dataset.cap];visitStudy();
     document.querySelector('[data-cap][aria-pressed=true]').focus({preventScroll:true});
@@ -107,21 +107,22 @@ function studyGuide(){
     '<h3>Bring your own measurements</h3><p>Use Import data to load a CSV or paste a table. Include a size, a measured latency and forecast columns such as <code>pred_linear_us</code> and <code>pred_rank_us</code>. Visit Model lab to compare them. Your imports stay in your browser.</p>',
     btn('studydata','Data guide','guide')+btn('example424','Show grid 424','target','primary'),true);
   on('studydata',guide);
-  on('example424',()=>{variant=A100Study.rows[0].v;cmpMetric='mae';cmpView='errors';cmpSize=424;closeModal();visitStudy();$('case-size').focus({preventScroll:true});});
+  on('example424',()=>{variant=A100Study.rows[0].v;cmpMetric='mae';cmpView='errors';cmpSize=424;closeModal();if(tab!=='models'){simState.grid=424;simState.cap=2;go('models')}else visitStudy();$('case-size').focus({preventScroll:true});});
 }
 function studyMethods(){
   modal('Experiment details','<h3>What ran</h3><p>A fixed-stride read loop ran for 192 iterations with 256 threads per block on one A100 PCIe 40 GB GPU with 108 streaming multiprocessors. Reserving 64 or 48 KiB of shared memory per block limited residency to two or three blocks per SM, respectively.</p>'+
     '<h3>What each forecast knew</h3><p>Sixteen calibration rounds used grids of 332 and 432 blocks. Linear interpolates the median times at those two endpoints. Quadratic adjusts that line using the change in the latency gap between residency limits.</p>'+
     '<p>At two blocks per SM, completion rank also uses instrumented calibration launches at 432 blocks. It uses the order of initial block finishes as a proxy for when a slot becomes free. The model adds the deviation from a straight line through the endpoint completion times to the linear prediction.</p>'+
-    '<h3>What the test establishes</h3><p>All forecasts were fixed before the test. Each uninstrumented event averaged five kernel launches. Each grid contributes one median over 32 rounds, with all five grids weighted equally. The separate diagnostic grid of 382 blocks is excluded.</p>'+
+    '<h3>How the simulator fills gaps</h3><p>At the five test grids, all three predictions come directly from the experiment. Between grids, Linear follows the same line. At two blocks per SM, Quadratic adds K × (x² − x), where x = (grid − 332) / 100 and K ≈ 18.432 µs. Completion rank interpolates between adjacent rank forecasts because the calibration traces are omitted. The animation uses a separate slot illustration with evenly spaced initial finishes and equal refill durations. Its time axis is relative.</p><h3>What the test establishes</h3><p>All forecasts were fixed before the test. Each uninstrumented event averaged five kernel launches. Each grid contributes one median over 32 rounds, with all five grids weighted equally. The separate diagnostic grid of 382 blocks is excluded.</p>'+
     '<p>Four of the five test sizes were intentionally close to 432. This comparison measures interpolation accuracy in that range. It cannot establish a scheduling rule or predict performance on a different GPU.</p>',
     btn('walk2','How to use','guide')+btn('cancel','Done','','primary'),true);
   on('walk2',studyGuide);
 }
 function studyExport(){
   modal('Export A100 replay','<p class="first">The CSV has 10 rows covering five grid sizes at each of two residency limits. Each row contains a measured median and three predictions in µs.</p>'+
-    '<p>Use Import data to reopen it as your own project. The replay includes only aggregate results. Individual launches and device identifiers are omitted.</p>',
+    '<p>Use Import data to reopen it as your own project. The replay includes only aggregate results. Individual launches and device identifiers are omitted.</p>'+figureOption(),
     btn('cancel','Cancel')+btn('study-csv','Download CSV','file','primary'));
+  on('save-figure',saveFigure);
   on('study-csv',()=>{
     const csv=KS.csv(A100Study.rows,false,true);
     download('KernelScope-A100-models.csv',csv);closeModal();
